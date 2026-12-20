@@ -67,6 +67,8 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 td.cat{white-space:normal;color:var(--muted);font-size:12px}
 td.time{color:var(--muted);font-size:12px}
 td.lvl{color:var(--muted);font-size:12px}
+td.score{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;color:var(--accent)}
+td.score.none{color:var(--muted);font-weight:400}
 .rk{display:inline-block;min-width:24px;text-align:center;font-weight:700;color:var(--rank)}
 .rk.top{color:var(--accent)}
 /* 近 14 天趋势迷你图 */
@@ -157,6 +159,11 @@ a.author:hover{text-decoration:underline}
   padding:0 7px;border-radius:11px;background:rgba(0,0,0,.62);color:#fff;
   font-size:12px;font-weight:700;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.3)}
 .rk-badge.top{background:var(--accent)}
+/* 封面右上角评分角标 */
+.rk-score{position:absolute;right:6px;top:6px;height:22px;line-height:22px;padding:0 7px;
+  border-radius:11px;background:rgba(0,0,0,.62);color:#ffd166;font-size:11px;font-weight:700;
+  font-variant-numeric:tabular-nums;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.rk-score.none{display:none}
 .card .cinfo{padding:8px 10px 10px;display:flex;flex-direction:column;gap:3px;min-width:0}
 .card .ctitle{font-weight:600;font-size:13px;line-height:1.35;color:var(--accent);
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -292,6 +299,11 @@ a.author:hover{text-decoration:underline}
     <label class="field"><span class="lb">字数（万）</span>
       <span class="rng"><input type="number" id="fWordMin" min="0" step="1" placeholder="最小">
       <span class="sep">~</span><input type="number" id="fWordMax" min="0" step="1" placeholder="最大"></span></label>
+    <label class="field"><span class="lb">评分</span>
+      <span class="rng"><input type="number" id="fScoreMin" min="0" max="10" step="0.1" placeholder="最小">
+      <span class="sep">~</span><input type="number" id="fScoreMax" min="0" max="10" step="0.1" placeholder="最大"></span></label>
+    <label class="field"><span class="lb">指定评分</span>
+      <input type="number" id="fScoreExact" min="0" max="10" step="0.1" placeholder="如 8.6"></label>
     <button class="btn" id="fClear">清除筛选</button>
   </div>
 </header>
@@ -370,6 +382,7 @@ a.author:hover{text-decoration:underline}
     // 筛选条件（fRead*/fWord* 均已换算为真实数量）
     fName: '', fAuthor: '',
     fReadMin: null, fReadMax: null, fWordMin: null, fWordMax: null,
+    fScoreMin: null, fScoreMax: null, fScoreExact: null,
     rows: [],
     page: 1
   };
@@ -380,8 +393,8 @@ a.author:hover{text-decoration:underline}
   }
   // 移动端：切换为底部导航 + 紧凑头部 + 筛选默认收起（与 CSS 600px 断点一致）
   function isMobile() { return vw() <= 600; }
-  // 窄屏：10 列表格约需 960px 才放得下，窄于此改用堆叠行，避免横向溢出被裁切
-  var NARROW_TABLE = 980;
+  // 窄屏：11 列表格约需 1040px 才放得下，窄于此改用堆叠行，避免横向溢出被裁切
+  var NARROW_TABLE = 1060;
   function isNarrow() { return vw() <= NARROW_TABLE; }
 
   var $ = function (id) { return document.getElementById(id); };
@@ -703,7 +716,8 @@ a.author:hover{text-decoration:underline}
         fTimer = setTimeout(applyFilters, 220);
       });
     });
-    ['fReadMin', 'fReadMax', 'fWordMin', 'fWordMax'].forEach(function (id) {
+    ['fReadMin', 'fReadMax', 'fWordMin', 'fWordMax',
+      'fScoreMin', 'fScoreMax', 'fScoreExact'].forEach(function (id) {
       $(id).addEventListener('change', applyFilters);
     });
     // 瀑布流：滚动到底部附近自动追加
@@ -824,7 +838,13 @@ a.author:hover{text-decoration:underline}
   function hasFilters() {
     return !!(state.fName || state.fAuthor ||
       state.fReadMin != null || state.fReadMax != null ||
-      state.fWordMin != null || state.fWordMax != null);
+      state.fWordMin != null || state.fWordMax != null ||
+      state.fScoreMin != null || state.fScoreMax != null || state.fScoreExact != null);
+  }
+
+  // 评分展示：无评分时用 -
+  function fmtScore(v) {
+    return (typeof v === 'number' && isFinite(v) && v > 0) ? v.toFixed(1) : '-';
   }
 
   // 单本是否命中当前筛选条件（书名/笔名为包含匹配；区间单位为「万」，已在 applyFilters 换算）
@@ -835,6 +855,16 @@ a.author:hover{text-decoration:underline}
     if (state.fReadMax != null && (r.readCount || 0) > state.fReadMax) return false;
     if (state.fWordMin != null && (r.wordNumber || 0) < state.fWordMin) return false;
     if (state.fWordMax != null && (r.wordNumber || 0) > state.fWordMax) return false;
+    if (state.fScoreMin != null || state.fScoreMax != null || state.fScoreExact != null) {
+      var sc = (typeof r.score === 'number' && isFinite(r.score) && r.score > 0) ? r.score : null;
+      if (sc === null) return false;                 // 无评分的不参与评分筛选
+      if (state.fScoreExact != null) {
+        // 指定评分：允许 ±0.05 的浮动（评分保留 1 位小数）
+        if (Math.abs(sc - state.fScoreExact) > 0.05) return false;
+      }
+      if (state.fScoreMin != null && sc < state.fScoreMin) return false;
+      if (state.fScoreMax != null && sc > state.fScoreMax) return false;
+    }
     return true;
   }
 
@@ -850,18 +880,24 @@ a.author:hover{text-decoration:underline}
     state.fAuthor = String($('fAuthor').value || '').trim().toLowerCase();
     var rm = numFromInput('fReadMin'), rx = numFromInput('fReadMax');
     var wm = numFromInput('fWordMin'), wx = numFromInput('fWordMax');
+    var sm = numFromInput('fScoreMin'), sx = numFromInput('fScoreMax');
+    var se = numFromInput('fScoreExact');
     // 输入单位是「万」，换算成真实数量再比较
     state.fReadMin = rm == null ? null : rm * 10000;
     state.fReadMax = rx == null ? null : rx * 10000;
     state.fWordMin = wm == null ? null : wm * 10000;
     state.fWordMax = wx == null ? null : wx * 10000;
+    state.fScoreMin = sm;
+    state.fScoreMax = sx;
+    state.fScoreExact = se;
     state.page = 1;
     state.shown = 0;
     render();
   }
 
   function clearFilters() {
-    ['fName', 'fAuthor', 'fReadMin', 'fReadMax', 'fWordMin', 'fWordMax'].forEach(function (id) {
+    ['fName', 'fAuthor', 'fReadMin', 'fReadMax', 'fWordMin', 'fWordMax',
+      'fScoreMin', 'fScoreMax', 'fScoreExact'].forEach(function (id) {
       $(id).value = '';
     });
     applyFilters();
@@ -906,6 +942,7 @@ a.author:hover{text-decoration:underline}
       var r = map[k];
       var det = state.detail[r.bookId] || {};
       r.authorLevel = det.authorLevel || '';
+      r.score = (typeof det.score === 'number' && isFinite(det.score) && det.score > 0) ? det.score : null;
       r.read14 = det.read14 || [];
       return r;
     });
@@ -985,7 +1022,7 @@ a.author:hover{text-decoration:underline}
     return true;
   }
 
-  var LIST_HEAD = '<th>排名</th><th>书名</th><th>作者</th><th>作者等级</th><th>在读</th>' +
+  var LIST_HEAD = '<th>排名</th><th>书名</th><th>作者</th><th>作者等级</th><th>评分</th><th>在读</th>' +
     '<th>近14天趋势</th><th>字数</th><th>分类</th><th>榜单</th><th>最后更新</th>';
 
   function catText(r) {
@@ -1024,6 +1061,7 @@ a.author:hover{text-decoration:underline}
         '<td class="name" title="' + esc(r.bookName) + '">' + esc(r.bookName) + '</td>' +
         '<td>' + authorLink(r.author, r.uid) + '</td>' +
         '<td class="lvl">' + (r.authorLevel ? esc(r.authorLevel) : '-') + '</td>' +
+        '<td class="score' + (r.score == null ? ' none' : '') + '">' + fmtScore(r.score) + '</td>' +
         '<td class="num">' + fmtWan(r.readCount) + '</td>' +
         '<td>' + sparklineHtml(r.read14, state.date) + '</td>' +
         '<td class="num">' + fmtWan(r.wordNumber) + '</td>' +
@@ -1045,7 +1083,8 @@ a.author:hover{text-decoration:underline}
         '<div class="mmid">' +
         '<div class="mtitle" title="' + esc(r.bookName) + '">' + esc(r.bookName) + '</div>' +
         '<div class="msub">' + (authorLink(r.author, r.uid) || '-') +
-        (r.authorLevel ? '　·　' + esc(r.authorLevel) : '') + '</div>' +
+        (r.authorLevel ? '　·　' + esc(r.authorLevel) : '') +
+        '　·　评分 ' + fmtScore(r.score) + '</div>' +
         '<div class="msub">' + esc(catText(r)) + (rt ? '　·　' + esc(rt) : '') + '</div>' +
         '</div>' +
         '<div class="mstat">在读 <b>' + fmtWan(r.readCount) + '</b><br>' +
@@ -1064,6 +1103,8 @@ a.author:hover{text-decoration:underline}
         '<img class="cover' + (r.cover ? '' : ' noimg') + '" data-cover="' + esc(r.cover) +
         '" alt="' + esc(r.bookName) + '" loading="lazy" decoding="async">' +
         '<span class="rk-badge' + (rank <= 3 ? ' top' : '') + '">' + rank + '</span>' +
+        '<span class="rk-score' + (r.score == null ? ' none' : '') + '" title="评分">' +
+        fmtScore(r.score) + '</span>' +
         '</div>' +
         '<div class="cinfo">' +
         '<div class="ctitle" title="' + esc(r.bookName) + '">' + esc(r.bookName) + '</div>' +
